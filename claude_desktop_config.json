@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "college-deadlines": {
+      "command": "docker",
+      "args": [
+        "run",
+        "--rm",
+        "-i",
+        "--env", "VTOP_USERNAME=YOUR_USERNAME",
+        "--env", "VTOP_PASSWORD=YOUR_PASSWORD",
+        "--env", "VTOP_BASE_URL=https://vtop.vit.ac.in",
+        "--env", "CAPMONSTER_API_KEY=YOUR_CAPMONSTER_KEY",
+        "--env", "MCP_DATA_DIR=/data",
+        "--env", "FAST_START=1",
+        "-v", "/Users/rits/.mcp/college-deadlines:/data",
+        "college-deadlines-mcp:latest"
+      ],
+      "env": {}
+    }
+  }
+}

@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  college-deadlines-mcp:
+    image: college_deadlines-mcp:latest
+    container_name: college-deadlines-mcp
+    environment:
+      - VTOP_USERNAME=${VTOP_USERNAME}
+      - VTOP_PASSWORD=${VTOP_PASSWORD}
+      - VTOP_BASE_URL=${VTOP_BASE_URL:-https://vtop.vit.ac.in}
+      - CAPMONSTER_API_KEY=${CAPMONSTER_API_KEY}
+      - PYTHONUNBUFFERED=1
+      - NODE_ENV=production
+      - MCP_DATA_DIR=/data
+    volumes:
+      # Optional: Mount a volume for persistent browser profile
+      - college_deadlines_browser:/app/captcha_solver/browser-profile
+      # Persist credentials and state between restarts
+      - college_deadlines_data:/data
+    restart: unless-stopped
+    # For macOS Apple reminders to work, we need to run with host privileges
+    privileged: false
+    # Network mode for MCP Gateway
+    network_mode: bridge
+
+    # Health check
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import college_deadlines_server; print('OK')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  college_deadlines_browser:
+    driver: local
+  college_deadlines_data:
+    driver: local

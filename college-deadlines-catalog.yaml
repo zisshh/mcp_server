@@ -1,0 +1,93 @@
+services:
+  college-deadlines:
+    image: college-deadlines-mcp:latest
+    description: "VTOP Digital Assignments automation with Apple Reminders integration"
+    environment:
+      MCP_DATA_DIR: "/data"
+      VTOP_USERNAME: "${VTOP_USERNAME}"
+      VTOP_PASSWORD: "${VTOP_PASSWORD}"
+      VTOP_BASE_URL: "${VTOP_BASE_URL:-https://vtop.vit.ac.in}"
+      CAPMONSTER_API_KEY: "${CAPMONSTER_API_KEY}"
+      PYTHONUNBUFFERED: "1"
+      NODE_ENV: "production"
+      DISPLAY: ":99"
+      PLAYWRIGHT_BROWSERS_PATH: "/data/ms-playwright"
+    command:
+      - /bin/bash
+      - -lc
+      - ./start_with_display.sh
+    volumes:
+      - college_deadlines_browser:/app/captcha_solver/browser-profile
+      - college_deadlines_data:/data
+    restart_policy: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import college_deadlines_server; print('OK')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+    # MCP Tools exposed by this service
+    tools:
+      - name: set_credentials
+        description: "Set or update VTOP login credentials securely"
+      - name: login_to_vtop
+        description: "Perform automated login to VTOP using stored credentials with captcha solving"
+      - name: login_to_vtop_debug
+        description: "Verbose login with DOM analysis for troubleshooting"
+      - name: check_extensions
+        description: "Verify Chromium launched with VIBoot + CapMonster and key"
+      - name: node_login_debug
+        description: "Run Node login flow and return recent logs + parsed result"
+      - name: fetch_digital_assignments
+        description: "Fetch all digital assignments from VTOP using Node.js automation with VIBoot integration and automatic Apple reminders creation"
+
+      - name: due_today
+        description: "Filter and display assignments due today based on timezone"
+
+      - name: list_all_assignments
+        description: "List all fetched assignments with full details"
+
+      - name: create_reminders_batch
+        description: "Create iPhone reminders for all assignments due today in specified list (macOS only)"
+      - name: credential_status
+        description: "Get credential status information for debugging with process identity logging"
+      - name: whoami
+        description: "Show process/module identity and credential store object id"
+      - name: credential_roundtrip
+        description: "Force write→read cycle to validate persistence"
+      - name: debug_credentials_sequence
+        description: "Run full set→status→login sequence and report results"
+      - name: set_session_cookie
+        description: "Set VTOP session cookie for authentication - must be called first"
+      - name: quick_vtop_test
+        description: "Quick test to verify VTOP credentials and system availability (completes in 30 seconds)"
+      - name: login_to_vtop_debug
+        description: "Comprehensive debug version of VTOP login with detailed step-by-step analysis"
+      - name: node_login_debug
+        description: "Run Node login automation in verbose mode and return recent logs + parsed result"
+      - name: check_extensions
+        description: "Verify Chromium launches with both extensions and CapMonster key availability"
+
+      # New Browser Diagnostic Tools
+      - name: browser_diagnostic
+        description: "Comprehensive browser diagnostic to check Playwright installation and capabilities"
+      - name: install_browsers_python
+        description: "Install Playwright browsers for Python and verify installation"
+      - name: install_browsers_nodejs
+        description: "Install Playwright browsers for Node.js in captcha_solver directory and verify installation"
+      - name: install_browsers_all
+        description: "Install Playwright browsers for both Python and Node.js with comprehensive status report"
+
+      # New Testing Framework Tools
+      - name: validate_prerequisites
+        description: "Comprehensive system prerequisite validation for all components"
+      - name: tool_health_check
+        description: "Individual tool health monitoring and diagnostics with performance metrics"
+      - name: test_tool_sequence
+        description: "Complete tool sequence testing in dependency order"
+
+volumes:
+  college_deadlines_browser:
+    driver: local
+  college_deadlines_data:
+    driver: local

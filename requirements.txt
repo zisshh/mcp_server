@@ -1,0 +1,22 @@
+mcp[cli]>=1.2.0
+httpx
+playwright>=1.40.0
+beautifulsoup4
+python-dateutil
+pytz
+
+# Enhanced dependencies for reliable automation
+aiofiles
+fastapi>=0.100.0
+uvloop; sys_platform != "win32"
+psutil
+
+# macOS-only packages (won't be installed in Linux Docker builds)
+pyobjc-core; sys_platform == "darwin"
+pyobjc-framework-EventKit; sys_platform == "darwin"
+
+# Optional performance and debugging packages
+lxml
+requests
+urllib3
+certifi

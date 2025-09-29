@@ -1,0 +1,24 @@
+{
+  "name": "vtop-captcha-solver",
+  "version": "1.0.0",
+  "description": "VIT VTOP Captcha Solver with browser extensions",
+  "main": "captcha-solver.js",
+  "scripts": {
+    "test": "node test-runner.js",
+    "start": "node captcha-solver.js"
+  },
+  "dependencies": {
+    "playwright": "^1.40.0",
+    "dotenv": "^16.3.1",
+    "@scrapeless-ai/sdk": "^1.0.0"
+  },
+  "keywords": [
+    "vtop",
+    "captcha",
+    "vit",
+    "automation",
+    "playwright"
+  ],
+  "author": "Developer",
+  "license": "MIT"
+}

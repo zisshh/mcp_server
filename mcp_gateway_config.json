@@ -1,0 +1,30 @@
+{
+  "services": {
+    "college-deadlines": {
+      "image": "college-deadlines-mcp:latest",
+      "environment": {
+        "MCP_DATA_DIR": "/data",
+        "VTOP_USERNAME": "${VTOP_USERNAME}",
+        "VTOP_PASSWORD": "${VTOP_PASSWORD}",
+        "VTOP_BASE_URL": "${VTOP_BASE_URL:-https://vtop.vit.ac.in}",
+        "CAPMONSTER_API_KEY": "${CAPMONSTER_API_KEY}",
+        "FAST_START": "1"
+      },
+      "command": ["/bin/bash", "-lc", "./start_with_display.sh"],
+      "restart": "unless-stopped",
+      "volumes": [
+        "college_deadlines_browser:/app/captcha_solver/browser-profile",
+        "college_deadlines_data:/data"
+      ]
+    }
+  },
+
+  "volumes": {
+    "college_deadlines_browser": {
+      "driver": "local"
+    },
+    "college_deadlines_data": {
+      "driver": "local"
+    }
+  }
+}

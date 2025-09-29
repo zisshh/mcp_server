@@ -1,0 +1,179 @@
+0) What your results mean
+
+set_credentials succeeds, but get/login can’t see the creds ⇒ either:
+
+Different process or module instance handles the second call.
+
+The file save/load isn’t being forced/locked (race/timing).
+
+Different paths/volumes are used between calls.
+
+1) Add two tiny diagnostics (must be callable from Claude)
+whoami tool (process + module identity)
+# tools/debug_tools.py
+import os, socket, sys, importlib, time
+from mcp_sdk import tool
+from storage import credentials as cred_mod
+
+START = time.time()
+
+@tool()
+def whoami():
+    m = importlib.import_module("storage.credentials")
+    return {
+        "pid": os.getpid(),
+        "hostname": socket.gethostname(),
+        "uptime_s": round(time.time()-START, 3),
+        "credential_module_file": getattr(m, "__file__", None),
+        "credential_module_id": id(m),
+        "store_object_id": id(cred_mod.shared_store),
+        "data_path": str(cred_mod.shared_store._path),
+    }
+
+credential_roundtrip tool (forces write→read)
+# tools/debug_tools.py (append)
+from storage.credentials import shared_store
+from mcp_sdk import tool
+
+@tool()
+def credential_roundtrip(u: str, p: str):
+    shared_store.set(u, p)
+    shared_store.save()
+    # hard read-back from disk to validate persistence
+    shared_store._mem_loaded = False
+    shared_store.load()
+    val = shared_store.get()
+    return {"wrote": True, "read_back": bool(val)}
+
+
+What to check:
+
+whoami before and after set_credentials. pid, hostname, credential_module_id, and store_object_id must not change between calls. If they do, you’re in different processes/modules.
+
+2) Guarantee a single import & singleton (eliminate “separate memory contexts”)
+
+Ensure every tool imports the same module path:
+
+Always: from storage.credentials import shared_store
+
+Never: import credentials or relative variants (they create a second module).
+
+In storage/credentials.py, add a hard singleton guard:
+
+# storage/credentials.py (top)
+import sys
+if "storage.credentials" in sys.modules and sys.modules["storage.credentials"] is not globals().get("__name__"):
+    # Not strictly necessary, but prevents weird re-imports in some reloaders
+    pass  # keep canonical import path only
+
+
+(Primary safeguard remains “one module path everywhere.”)
+
+3) Make save/load race-proof (file locks + atomic replace)
+
+Update your CredentialStore.save() and .load() with an OS lock so two tool calls can’t interleave:
+
+# storage/credentials.py
+import fcntl, io
+
+def _lock_file(path):
+    f = open(path, "a+", encoding="utf-8")
+    fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+    return f
+
+def save(self) -> None:
+    with self._rw_lock:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        # lock a sidecar lockfile
+        lockf = _lock_file(str(self._path) + ".lock")
+        try:
+            with tempfile.NamedTemporaryFile("w", delete=False, dir=self._path.parent, encoding="utf-8") as tf:
+                json.dump(self._mem or {}, tf)
+                tf.flush(); os.fsync(tf.fileno())
+                tmp = tf.name
+            os.replace(tmp, self._path)
+            os.chmod(self._path, 0o600)
+        finally:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN); lockf.close()
+
+def load(self) -> None:
+    with self._rw_lock:
+        if self._mem_loaded:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        lockf = _lock_file(str(self._path) + ".lock")
+        try:
+            if self._path.exists():
+                with self._path.open("r", encoding="utf-8") as f:
+                    self._mem = json.load(f)
+            else:
+                self._mem = {}
+            self._mem_loaded = True
+        finally:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN); lockf.close()
+
+4) Force eager load before every read, and force save on set
+
+In every tool that reads credentials, call shared_store.load() first.
+
+In set_credentials, call shared_store.save() immediately after set.
+
+5) Prove both calls hit the same process
+
+If whoami shows different pid or store_object_id between calls, fix the runtime:
+
+Disable multi-worker servers. If you’re running with uvicorn/gunicorn, set single worker:
+
+uvicorn app:app --workers 1 --no-reload
+
+Disable hot reload (watchdog spawns another process).
+
+Claude Desktop / Docker MCP Toolkit: confirm your MCP server is configured as a long-lived container, not a per-call job.
+
+6) Make the file path & volume identical across calls
+
+Set and log one canonical data dir:
+
+Env: MCP_DATA_DIR=/data
+
+In Docker MCP Toolkit config:
+
+Mount once: ~/mcp/vtop/data:/data
+
+Verify via whoami that data_path is /data/credentials.json and file_exists: true after set_credentials.
+
+7) Minimal test script (paste/run from Claude)
+
+Run exactly in this order in the same chat:
+
+whoami
+
+credential_status
+
+credential_roundtrip("alice","s3cr3t") → must return read_back: true
+
+credential_status (should show file exists, username hash present)
+
+whoami again (pid, store_object_id unchanged)
+
+login_to_vtop (should no longer say “no credentials”)
+
+If step 5 shows changed pid/store_object_id, you’re in multiple processes—fix step 5’s server flags/config. If step 3 is false, fix step 3’s locking/save.
+
+8) Hardening checks Claude should add (small but effective)
+
+Lint rule (or CI grep): forbid CredentialStore( outside storage/credentials.py.
+
+Log on every tool call:
+
+pid, hostname, store_object_id, data_path.
+
+On startup, log whether MCP_DATA_DIR is set and the resolved path.
+
+In credential_status, also return pid and hostname.
+
+9) If it still fails after all of the above
+
+You likely have two module copies loaded (e.g., mixed relative/absolute imports). Search the repo for any import of credentials that isn’t from storage.credentials import shared_store. Fix them.
+
+Or you have two containers running the server. Stop all, start one, and re-test

@@ -1,0 +1,319 @@
+Troubleshooting Claude Desktop MCP Credential
+Storage Issues
+Background: Claude Desktop MCP Integration and Credential
+Storage
+Docker’s Model Context Protocol (MCP) Toolkit allows Claude Desktop to use external tool servers
+(MCP servers) via containerized services 1
+. In this case, you’ve built an MCP server (using the beta
+Docker MCP Toolkit) to log in to your college’s VTOP portal (bypassing CAPTCHA) and fetch assignment
+data. The MCP server is running inside a Docker container and exposes tools (like set_credentials
+and login_to_vtop ) that Claude can call. When running the script independently (outside Claude),
+it works correctly – it logs in and retrieves assignments. However, inside Claude Desktop, after
+integrating via MCP, you encounter problems with credential storage between tool calls.
+What’s happening? You call a custom tool (e.g. set_credentials ) to provide your VTOP username/
+password to the MCP server. Claude confirms with a message like “ Credentials set successfully.” But
+when you subsequently call another tool (like a quick test or login_to_vtop ), the server responds
+that it cannot find the credentials, often with an error like “No credentials found” or “there’s an issue with
+the credential storage.” Essentially, the second tool call isn’t seeing the credentials that were supposedly
+stored by the first call.
+Symptom: Credentials Not Retained Between Tool Calls
+After using set_credentials , Claude indicates success. Yet immediately afterward, the login tool
+fails, complaining about missing credentials. For example, Claude might output: “It seems there's an issue
+with the credential storage. The credentials are being set successfully, but the quick test tool isn't recognizing
+them.” In other words, the state that should hold your username/password is empty when the login tool
+runs. This suggests that the credentials are not persisting within the MCP server between calls.
+Possible Causes of the Credential Storage Issue
+There are a few likely reasons why the credentials aren’t persisting:
+•
+In-Memory State Not Shared or Not Set Properly: Most MCP servers run as a single
+persistent process (one container) that serves all tool calls 1
+. In theory, any global or in-
+memory state set by one tool should be available to others. If it’s not, the cause might be a bug
+in how the server stores the credentials in memory. A common mistake in Python, for
+instance, is failing to declare a global variable before assigning to it inside a function. For
+example, if your set_credentials tool does something like:
+username = None
+password = None
+1
+@mcp.tool()
+def set_credentials(user: str, pwd: str):
+username = user
+password = pwd
+return "Credentials set successfully"
+This code looks like it sets global username/password , but without a global declaration it
+actually creates local variables, leaving the true globals unchanged. The result:
+login_to_vtop later sees username still None and reports “no credentials found.” In
+short, the credentials weren’t truly saved in the shared state due to a coding oversight.
+•
+Credential Storage Not Implemented or Improper: It’s also possible the MCP server was
+expecting credentials via a different mechanism. Some MCP servers use environment variables
+or config files for credentials instead of runtime state. For example, earlier MCP
+implementations often had you set credentials before startup (e.g. by exporting env vars or
+editing config) 2
+. If your server’s code was partially following that pattern, it might not handle
+dynamic credentials well. For instance, the official GitHub MCP server expects a personal access
+token in an environment variable at start-up 2
+. If your login_to_vtop tool tries to read an
+env var or config that wasn’t set, it would act as if no credentials exist.
+•
+Tool Session Isolation or Restart: By design, Docker’s MCP Toolkit keeps each MCP server in a
+sandboxed container 1
+, but within that container the tools should share memory. It’s unlikely,
+but if the container or process handling the tools is somehow re-initializing between calls (for
+example, if the server crashed or each call spawns a new process), state would be lost. This could
+happen if there’s an internal error causing the container to restart after set_credentials , or
+if the MCP server was configured with a short session. However, given that Claude reports “
+Credentials set” (so the first call completed) and then immediately calls the next tool, the server
+likely remained running. So, the more probable cause is still how the code stores/retrieves the
+credentials rather than a full restart.
+•
+Quick Test Tool Logic Issue: The problem might also lie specifically in the “quick test” tool (if this
+is a custom diagnostic tool you implemented). It might be checking the wrong place for
+credentials. For example, if set_credentials stores them in self.username but
+quick_test looks for a global username , that mismatch would yield “no credentials.” In
+other words, an internal inconsistency in variable usage could make the test tool blind to the
+stored data.
+How MCP Servers Typically Store Credentials
+Understanding how other MCP servers handle credentials can provide clues:
+•
+Environment Variables at Startup: Many official or community MCP servers allow credentials to
+be set via environment variables or a .env file that the server loads when it starts. For
+instance, the GitHub MCP server reads a GITHUB_PERSONAL_ACCESS_TOKEN from its
+environment on startup 2
+. Similarly, some servers let you put secrets in a .env file, which
+gets auto-loaded. For example, a FatSecret API MCP server allows putting CLIENT_ID and
+CLIENT_SECRET in a .env file; the server will load these on startup so they are available to
+all tools 3
+. This approach ensures the credentials are present as soon as the server runs, but it
+requires configuring them before using the tools (often via a config file or environment variable,
+not through Claude’s chat interface).
+2
+•
+Runtime set_credentials Tool: To avoid storing secrets in config files (which might be less
+secure or user-friendly), many MCP servers provide a set_credentials tool that you can call
+from the client (Claude) to supply credentials at runtime. For example, the FatSecret MCP server
+has a set_credentials tool to accept the API keys via Claude 4
+. Under the hood, such a
+tool typically saves the credentials in a global variable or writes them to a secure location (like an
+in-memory cache or an encrypted file). The FatSecret server, for instance, ultimately stores
+credentials and tokens in a local JSON file in the user’s home directory ( ~/.fatsecret-mcp-
+config.json ) so that they persist and can be reused 5
+. The key point is that after calling
+set_credentials , subsequent tools (like an OAuth flow or API call) read from that stored
+location.
+•
+Session-Based Auth Flows: Newer MCP spec versions also support OAuth-style flows and
+session IDs, but that’s more relevant when the MCP server itself requires interactive auth (e.g.
+opening a browser for OAuth). In your case, VTOP likely just needs a username/password login,
+so a simple credential storage is all that’s needed. (If it were OAuth, the server might require a
+multi-step flow, which doesn’t seem to be the case here.)
+Given these patterns, your issue likely means the the username/password in the place that the set_credentials login_to_vtop tool did not correctly persist
+(or quick test) expects.
+Solution Approaches
+1. Fix In-Memory Credential Storage in the MCP Server
+Since the MCP server is under your control, start by reviewing the set_credentials and login code:
+•
+Ensure Shared State: If using global/module-level variables to store creds, add the appropriate
+declarations (in Python) or use a mutable object that both functions can access. For
+global example:
+creds = {} # a module-level dict to hold credentials
+@mcp.tool()
+def set_credentials(username: str, password: str) -> str:
+creds['username'] = username
+creds['password'] = password
+return " Credentials set successfully"
+Then, in your login tool, retrieve creds['username'] and creds['password'] . This avoids
+issues with local vs global scope. The key is that both tools refer to the same creds object. If
+you already use a global variable, double-check that you’re not inadvertently shadowing it.
+Remember that assigning to a name inside a function creates a local variable unless you
+explicitly mark it as global.
+•
+Persist if Needed: If the MCP server might restart or you want credentials to persist across
+Claude sessions, consider writing them to a secure file or database (encrypted if possible). This
+might be overkill for your use (and storing a plaintext password requires care), but it’s how some
+servers ensure persistence 5
+. At minimum, get it working in memory first.
+3
+•
+Check the Quick Test Tool: If you have a quick_test tool that simply checks for credentials,
+inspect its logic. It should be referencing the same storage that set_credentials populates.
+For example, if set_credentials sets creds['username'] , then quick_test should
+check if creds.get('username'): (not some other variable). Fix any mismatches in
+variable names or scope.
+•
+Thread/Process Safety: Most likely your MCP server is single-threaded (async or sync), but if it
+spawns threads or subprocesses for tools, consider using a thread-safe structure or simply avoid
+multi-threading for this use case. Given the simplicity, it’s probably not an issue, but worth
+noting.
+After making changes, restart the MCP server container (so your new code is running) and try the
+sequence again in Claude: call set_credentials , then login_to_vtop . If implemented properly,
+Claude should no longer say “No credentials found.” Instead, the login tool should be able to proceed to
+actually log in to the website.
+2. Use Environment Variables or Config as a Fallback
+If modifying the code is not straightforward or if you suspect the MCP framework isn’t retaining the
+state, you could try an alternate route: provide credentials via environment or config, so they’re
+already available:
+•
+Docker MCP Toolkit Config: When you added your server in Docker’s MCP Catalog, did it offer
+fields for credentials? Some servers (especially official ones) have OAuth setups in the Docker UI.
+For custom servers, you might not have that UI, but you can manually edit Claude’s MCP config
+file (or .mcp.json ). For example, you might add something like:
+"mcpServers": {
+"My VTOP Server": {
+"command": "...",
+"args": [...],
+"env": {
+"VTOP_USERNAME": "<your username>",
+"VTOP_PASSWORD": "<your password>"
+}
+}
+}
+(The exact format may vary; the above is hypothetical since Docker’s GUI normally handles it.
+Check Docker MCP docs or Claude’s config docs if available.)
+Then modify your server code to read os.environ["VTOP_USERNAME"] if present. This way,
+credentials are injected at startup. Note: Storing your password in a config or environment
+variable has security implications – ensure it’s not a shared machine or that the config is
+protected. Many prefer the runtime tool method specifically to avoid plaintext config secrets.
+•
+.env File in Container: The FatSecret example demonstrates using a .env file with keys that
+the server auto-loads 6
+. If your server is built with a similar pattern (e.g. using Python
+dotenv or just reading environment), you could bake a .env with your credentials into the
+container or volume. But since this is all local, editing the MCP config as above is easier.
+4
+Using pre-loaded credentials can bypass the problem entirely (since the login tool will find them ready).
+However, it’s less dynamic – you’d have to change config or rebuild container if your password changes,
+instead of just calling set_credentials on the fly.
+3. Verify with MCP Inspector or Logs
+To gain confidence, you might use the MCP Inspector (a testing UI for MCP servers) or enable debug
+logs:
+•
+MCP Inspector: This is a tool to test MCP servers outside of Claude. If you have it, you could run
+7
+your server with mcp dev mode (as some tutorials show ) and manually call
+set_credentials then login_to_vtop in that interface. Watch the server’s console output
+to see if the credential variables populate and carry over. This can isolate whether the issue is in
+the server or something Claude-side.
+•
+Debug Logging: If your server uses the MCP_DEBUG environment or logs to console, turn it on
+(for example, the IBM WebMethods MCP server suggests setting MCP_DEBUG=1 to get detailed
+logs 8
+). Then reproduce the problem via Claude. The server logs might show, for instance, that
+set_credentials ran and perhaps printed “Credentials set for user X”, and then
+login_to_vtop ran and printed “username is None” or similar – confirming the break in
+continuity. Logging can pinpoint where the credentials vanish.
+4. Tool Workflow and Session Considerations
+It’s worth ensuring Claude is using the tools in one continuous session. If you are, for example, using
+Claude’s API or SDK and starting a fresh session for each call, that could reset state. In Claude Desktop’s
+UI, though, each chat naturally maintains context and the MCP connection persists globally after you
+“Connect” the client 9 10
+. Typically, you do not need to do anything special; once Claude Desktop is
+connected to the MCP gateway, all tool calls go to the same server process. Just make sure you don’t
+restart Claude or the MCP server between calls, or you’d obviously lose the stored credentials.
+On an advanced note: The MCP protocol does support session IDs to maintain continuity, but that’s
+more on the Claude side ensuring the conversation persists the connection. In the default Desktop app
+usage, this isn’t usually a problem. (Issues have been reported in the Python SDK where sessions
+weren’t persisted automatically 11 12
+, but in the Desktop app this is handled for you. So likely not the
+cause here, given the interactive nature.)
+5. Consider “startup: false” if Applicable
+If your MCP server tends to require credentials before performing any actions, you might consider
+configuring it with a delayed start (if Claude Desktop’s config supports it). In some MCP client
+implementations (e.g. LibreChat), you can mark a server with "startup": false in the config,
+meaning it won’t even initialize until credentials are provided and you manually start it 13
+. This is useful
+if the server would error out at launch with no credentials. In Docker’s Claude integration, there isn’t a
+visible option for this, but since your server did start up fine (and only fails when a tool is invoked), this
+might not be necessary. It’s more of a tip for other scenarios – e.g., an OAuth-based server that
+immediately asks for auth on connect. For completeness: in the MCP spec, startup: false prevents
+auto-connecting until you supply creds, then you reinitialize the server with those creds 14 13
+. Keep
+this in mind if you build more MCP servers that require login upfront.
+5
+Conclusion and Next Steps
+The persistent “No credentials found” error indicates that your MCP server isn’t sharing the
+credential data between the set_credentials call and the subsequent login call. The solution is to
+ensure the credentials are stored in a shared, persistent location in the server’s code (or
+environment) that all tool functions can access.
+Action Plan: Double-check your MCP server implementation for how it handles credentials: fix any
+scoping issues or use a dedicated storage mechanism. After making changes, restart the Docker MCP
+container for your server so the new code runs. Then in Claude Desktop:
+1.
+2.
+Call the set_credentials tool with your username/password. You should still get “
+Credentials set successfully.”
+Now call login_to_vtop (or whatever tool initiates the actual login). If the fix is successful, the
+tool should now find the stored credentials and attempt the login. You might see Claude asking
+for permission if the tool is doing something external (like a web request via Playwright), and
+then (with permission granted) proceeding to log in.
+Monitor Claude’s reply or the server log: if it still says no credentials, then the issue persists – recheck
+the storage logic. If it moves past that but hits another error (e.g., “authentication failed” or some web
+error), then the credential storage problem is solved and you can focus on any new errors (which could
+be unrelated, like site navigation issues).
+Given that the script works outside Claude, once the MCP credentials issue is fixed, you should see
+Claude successfully perform the same steps: logging into the site and retrieving your assignments. At
+that point, you can even enhance it to set the most urgent assignment as a reminder on your phone
+(perhaps via another integrated tool or output).
+Security Reminder: When fixing this, be mindful of how you store your password. Keeping it in
+memory for the session is fine, but avoid writing it to disk in plaintext if possible (unless you encrypt it
+or it’s necessary for persistence). The Docker MCP Toolkit provides a convenient way to extend Claude,
+but it doesn’t automatically secure your credentials – that part is up to your implementation. Some
+5
+servers that store tokens in files do so in the user’s home directory (accessible only to that user) ,
+which is acceptable, but you wouldn’t want to commit those secrets to code repositories, for example.
+By addressing the above points, you should resolve the credential storage issue. In summary, the fix is
+to properly persist the credentials in the MCP server’s state so that all tools in the session can
+access them. Once that is done, Claude and your MCP server can work in tandem to log in to VTOP and
+manage your assignment reminders as intended.
+References and Relevant Information
+• 9
+Docker MCP Toolkit – containerized MCP servers and clients (Claude Desktop integration)
+•
+•
+•
+1
+.
+FatSecret MCP example – uses set_credentials and stores secrets in a config file for
+5 3
+persistence , also supports env vars on startup .
+GitHub MCP server – required a token in an environment variable (illustrating how some MCP
+2
+servers expect creds at startup) .
+IBM WebMethods MCP example – shows usage of a set_credentials tool as the first step in
+Claude 15
+(indicating credentials should be set before calling other tools).
+6
+•
+LibreChat docs – tip on using 13
+connecting .
+startup: false for MCP servers that need credentials before
+1
+How to Set Up Docker MCP Toolkit | Instructa Courses
+https://www.instructa.ai/blog/model-context-protocol-mcp/docker-mcp-toolkit
+2
+Implement user authentication functionality in the MCP server | by Daiki Yamashita (FLECT) |
+Medium
+https://medium.com/@daiki.yamashita_67366/implement-user-authentication-functionality-in-the-mcp-
+server-9b241b4a18a6
+3 4 5 6
+GitHub - fcoury/fatsecret-mcp: MCP server to access to the FatSecret API.
+https://github.com/fcoury/fatsecret-mcp
+7
+Beginner’s Guide to Building and Testing Your First MCP Server with uv and Claude | by Mahendran
+| Medium
+claude-3bfc6198212a
+https://mahendranp.medium.com/beginners-guide-to-building-and-testing-your-first-mcp-server-with-uv-and-
+8 15
+GitHub - Aditya32122/IBM_webmethods_MCP_Server
+https://github.com/Aditya32122/IBM_webmethods_MCP_Server
+9 10
+Get started | Docker Docs
+https://docs.docker.com/ai/mcp-catalog-and-toolkit/get-started/
+11 12
+Session ID does not persist authentication for subsequent calls (works in CLI, not in SDK) · Issue
+#76 · anthropics/claude-code-sdk-python · GitHub
+https://github.com/anthropics/claude-code-sdk-python/issues/76
+13 14
+GitHub
+https://www.librechat.ai/docs/features/mcp
+7

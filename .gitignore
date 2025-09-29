@@ -1,0 +1,61 @@
+# --- Node.js ---
+node_modules/
+captcha_solver/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.envrc
+
+# --- Environment files (secrets) ---
+.env
+captcha_solver/.env
+
+# --- Logs & diagnostics ---
+*.log
+*.log.*
+logs/
+captcha_solver/logs/
+
+# --- Playwright artifacts ---
+playwright-report/
+test-results/
+.playwright/
+
+# --- Browser profiles & data ---
+captcha_solver/browser-profile/
+data/
+
+# --- Editors & OS files ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+.cache/
+
+# --- Build artifacts ---
+dist/
+build/
+*.egg-info/
+.eggs/
+

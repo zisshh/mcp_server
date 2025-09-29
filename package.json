@@ -1,0 +1,28 @@
+{
+  "name": "college-deadlines-mcp-server",
+  "version": "1.0.0",
+  "description": "College Deadlines MCP Server with advanced captcha solving",
+  "main": "college_deadlines_server.py",
+  "scripts": {
+    "install-captcha": "cd captcha_solver && npm install",
+    "test-captcha": "cd captcha_solver && node test-runner.js",
+    "test": "python -m pytest tests/",
+    "start": "python college_deadlines_server.py"
+  },
+  "dependencies": {
+    "playwright": "^1.40.0",
+    "dotenv": "^16.3.1",
+    "@scrapeless-ai/sdk": "^1.0.0"
+  },
+  "devDependencies": {},
+  "keywords": [
+    "mcp",
+    "vtop",
+    "captcha",
+    "automation",
+    "college",
+    "deadlines"
+  ],
+  "author": "Developer",
+  "license": "MIT"
+}

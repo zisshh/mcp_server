@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:docs.docker.com)",
+      "Bash(python3:*)",
+      "Bash(docker run:*)",
+      "Read(//Users/rits/.docker/mcp/catalogs/**)",
+      "Bash(python test:*)",
+      "Bash(python:*)",
+      "Read(//Users/rits/Library/Application Support/vtop-mcp/**)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
